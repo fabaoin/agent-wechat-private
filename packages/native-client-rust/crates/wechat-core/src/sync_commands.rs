@@ -215,7 +215,24 @@ impl Core {
                 projection: crate::ControlProjection::NoLocalEffect,
                 classification: control.classification(),
             });
-            self.store.put_runtime(account, receipt, b"1")?;
+            if control.classification() == "client_check_without_handler" {
+                // Record the observation once per receipt, atomically with
+                // the command receipt, so a replay cannot duplicate it.
+                self.store.append_event_once_and_put(
+                    account,
+                    &format!("client-check:{receipt}"),
+                    &crate::client_check_event(
+                        "client_check_without_handler",
+                        true,
+                        origin,
+                        receipt,
+                    ),
+                    receipt,
+                    b"1",
+                )?;
+            } else {
+                self.store.put_runtime(account, receipt, b"1")?;
+            }
             return Ok(None);
         }
         if let Some(control) = crate::payments::parse_control(&message) {

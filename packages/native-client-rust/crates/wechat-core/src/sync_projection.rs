@@ -525,7 +525,7 @@ impl Core {
         account: &str,
         command: &SyncCommand,
         receipt: &str,
-        _origin: &str,
+        origin: &str,
         blocked: &ProjectionBlocked,
     ) -> Result<()> {
         self.retain_control_raw(account, command, receipt)?;
@@ -543,7 +543,26 @@ impl Core {
         self.store
             .clear_runtime(account, &format!("blocked-control:{receipt}"))?;
         self.enqueue_unsafe_sync_push(account, receipt, command, blocked)?;
-        self.store.put_runtime(account, receipt, b"1")?;
+        if blocked.system_kind == Some("ClientCheckGetExtInfo") {
+            // Record the shape mismatch once per receipt, atomically with
+            // the command receipt. The unsafe push above deduplicates on
+            // the same receipt, so a replay after a failure here neither
+            // duplicates the inbox entry nor this event.
+            self.store.append_event_once_and_put(
+                account,
+                &format!("client-check:{receipt}"),
+                &crate::client_check_event(
+                    "client_check_shape_mismatch_skipped",
+                    false,
+                    origin,
+                    receipt,
+                ),
+                receipt,
+                b"1",
+            )?;
+        } else {
+            self.store.put_runtime(account, receipt, b"1")?;
+        }
         Ok(())
     }
     /// Acknowledge a contact record without applying it and look the contact
@@ -1106,6 +1125,74 @@ impl Core {
 }
 
 #[cfg(test)]
+mod client_check_event_tests {
+    use super::*;
+    #[test]
+    fn shape_mismatch_event_and_unsafe_push_replay_once_per_account() {
+        let temporary = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
+        for account in ["one", "two"] {
+            store.create_account(account).unwrap();
+        }
+        let core = Core::new(store.clone(), None).unwrap();
+        core.allow_unsafe_protocol
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let (_guard, mut notifications, _) = core.subscribe_unsafe_pushes("one").unwrap();
+        let command = SyncCommand {
+            id: 5,
+            payload: b"synthetic-private-check-marker".to_vec(),
+        };
+        let blocked = ProjectionBlocked {
+            command_id: 5,
+            message_type: Some(10002),
+            classification: "system_control",
+            operation_ids: vec![],
+            system_kind: Some("ClientCheckGetExtInfo"),
+            peer_kind: Some("system"),
+            reason: "unsupported_sync_control",
+        };
+        // The same receipt on two accounts, each replayed as after a crash
+        // between the unsafe enqueue and the event transaction.
+        for account in ["one", "two"] {
+            for _ in 0..2 {
+                core.skip_unsupported_command(
+                    account,
+                    &command,
+                    "projected:batch:0",
+                    "catchup",
+                    &blocked,
+                )
+                .unwrap();
+            }
+            let events: Vec<_> = store
+                .events(account, 0, 100)
+                .unwrap()
+                .into_iter()
+                .filter(|event| event.kind == "sync.client_check")
+                .collect();
+            assert_eq!(events.len(), 1, "{account}");
+            assert_eq!(
+                events[0].data["classification"],
+                "client_check_shape_mismatch_skipped"
+            );
+            assert_eq!(events[0].data["exactMatch"], false);
+            assert_eq!(events[0].data["receipt"], "projected:batch:0");
+            assert!(!events[0]
+                .data
+                .to_string()
+                .contains("synthetic-private-check-marker"));
+            assert!(store
+                .runtime(account, "projected:batch:0")
+                .unwrap()
+                .is_some());
+            assert_eq!(store.unsafe_push_counts(account).unwrap().0, 1);
+        }
+        // Only the first enqueue notified; the replay was deduplicated.
+        assert!(notifications.try_recv().is_ok());
+        assert!(notifications.try_recv().is_err());
+    }
+}
+#[cfg(test)]
 pub(crate) mod encrypted_roundtrip {
     use super::*;
     use wechat_protocol::protobuf as p;
@@ -1437,6 +1524,19 @@ pub(crate) mod encrypted_roundtrip {
                 .windows(b"packageId".len())
                 .any(|bytes| bytes == b"packageId"));
         }
+        let checks: Vec<_> = store
+            .events("one", 0, 200)
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == "sync.client_check")
+            .collect();
+        assert_eq!(checks.len(), 1);
+        assert_eq!(
+            checks[0].data["classification"],
+            "client_check_without_handler"
+        );
+        assert_eq!(checks[0].data["exactMatch"], true);
+        assert!(!checks[0].data.to_string().contains("private-check"));
         for peer in ["peer", "synthetic_self"] {
             let row = sessions.query_row("SELECT unread_count,is_hidden,last_timestamp,last_clear_unread_timestamp,draft FROM SessionTable WHERE username=?1", [peer], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?,row.get::<_,i64>(3)?,row.get::<_,String>(4)?))).unwrap();
             assert_eq!(row, (3, 0, 120, 50, "preserved draft".into()));

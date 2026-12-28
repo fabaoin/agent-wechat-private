@@ -123,6 +123,10 @@ event_kinds! {
     AccountPush = "account.push", Diagnostic;
     /// Sync commands could not be projected into the profile.
     ProjectionBlocked = "projection.blocked", Diagnostic;
+    /// A ClientCheckGetExtInfo system control was observed in sync, exactly
+    /// matching the recorded shape or skipped for a shape mismatch. The data
+    /// never carries the control's field values.
+    SyncClientCheck = "sync.client_check", Diagnostic;
     /// A group refresh is held because its details cannot be fetched.
     GroupRefreshBlocked = "group.refresh_blocked", Diagnostic;
 }
