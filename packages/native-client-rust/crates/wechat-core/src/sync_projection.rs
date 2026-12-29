@@ -1484,15 +1484,7 @@ pub(crate) mod encrypted_roundtrip {
             )
             .unwrap();
         }
-        // The only event is the exact-match ClientCheck diagnostic recorded
-        // before the restart; replaying the controls adds none.
-        let events = store.events("one", 0, 100).unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].kind, "sync.client_check");
-        assert_eq!(
-            events[0].data["classification"],
-            "client_check_without_handler"
-        );
+        super::sync_client_check_tests::assert_only_client_check_event(&store);
         let no_local = |classification: &'static str| {
             core.sync_counts()
                 .get(&crate::SyncWork::ControlObserved {

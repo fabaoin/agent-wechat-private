@@ -18,6 +18,18 @@ pub(super) fn assert_exact_client_check_event(store: &Store) {
     assert!(!checks[0].data.to_string().contains("private-check"));
 }
 
+/// The only event is the exact-match ClientCheck diagnostic recorded before
+/// a restart; replaying the controls adds none.
+pub(super) fn assert_only_client_check_event(store: &Store) {
+    let events = store.events("one", 0, 100).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, "sync.client_check");
+    assert_eq!(
+        events[0].data["classification"],
+        "client_check_without_handler"
+    );
+}
+
 #[test]
 fn shape_mismatch_event_and_unsafe_push_replay_once_per_account() {
     let temporary = tempfile::tempdir().unwrap();
