@@ -9,6 +9,27 @@ use wechat_protocol::wire::{Heartbeat, SyncBatch};
 fn heartbeat_interval(heartbeat: &Heartbeat) -> Duration {
     Duration::from_secs((heartbeat.next_interval as u64).clamp(30, 180))
 }
+
+/// A push session must stay up at least this long before its end resets the
+/// reconnect backoff. A session that reaches ready and drops again right
+/// away is a flapping connection, not a healthy one, so repeated short
+/// sessions keep doubling the delay instead of reconnecting every second.
+const PUSH_STABLE_SESSION: Duration = Duration::from_secs(60);
+const PUSH_BACKOFF_MAX_SECS: u64 = 60;
+
+/// Reconnect delay after a push session that lasted `session` ended, given
+/// the delay that was in effect before it started.
+fn push_reconnect_delay(previous_secs: u64, session: Duration) -> u64 {
+    if session >= PUSH_STABLE_SESSION {
+        1
+    } else {
+        previous_secs.clamp(1, PUSH_BACKOFF_MAX_SECS)
+    }
+}
+
+fn push_backoff_after(delay_secs: u64) -> u64 {
+    (delay_secs * 2).min(PUSH_BACKOFF_MAX_SECS)
+}
 impl Core {
     pub(super) fn push_connected(&self, account: &str) -> bool {
         self.push_health
@@ -89,11 +110,10 @@ impl Core {
             let mut backoff = 1;
             while !core.stopping.load(Ordering::SeqCst) && core.store.account(&account).is_ok() {
                 if core.push_allowed(&account).unwrap_or(false) {
+                    let session_started = Instant::now();
                     let result = core.push_session(&account, &ready).await;
-                    let was_ready = ready.swap(false, Ordering::AcqRel);
-                    if was_ready {
-                        backoff = 1;
-                    }
+                    ready.store(false, Ordering::Release);
+                    backoff = push_reconnect_delay(backoff, session_started.elapsed());
                     if let Err(error) = result {
                         if core.push_allowed(&account).unwrap_or(false) {
                             let _ = core.store.append_event_once(&account,
@@ -102,7 +122,7 @@ impl Core {
                         }
                     }
                     tokio::time::sleep(Duration::from_secs(backoff)).await;
-                    backoff = (backoff * 2).min(60);
+                    backoff = push_backoff_after(backoff);
                 } else {
                     ready.store(false, Ordering::Release);
                     backoff = 1;
@@ -559,6 +579,39 @@ mod tests {
                 selector: 6
             }),
             Duration::from_secs(149)
+        );
+    }
+    #[test]
+    fn short_push_sessions_keep_doubling_the_reconnect_backoff() {
+        // Sessions that reach ready and drop again within seconds must not
+        // reset the delay: consecutive short sessions sleep 1, 2, 4, 8, ...
+        let mut backoff = 1;
+        let mut delays = Vec::new();
+        for _ in 0..7 {
+            backoff = push_reconnect_delay(backoff, Duration::from_secs(2));
+            delays.push(backoff);
+            backoff = push_backoff_after(backoff);
+        }
+        assert_eq!(delays, vec![1, 2, 4, 8, 16, 32, 60]);
+        // The cap holds however long the flapping continues.
+        assert_eq!(
+            push_reconnect_delay(push_backoff_after(60), Duration::ZERO),
+            60
+        );
+    }
+    #[test]
+    fn only_a_stable_push_session_resets_the_reconnect_backoff() {
+        // Just under the stability threshold the grown delay is kept.
+        assert_eq!(
+            push_reconnect_delay(32, PUSH_STABLE_SESSION - Duration::from_secs(1)),
+            32
+        );
+        // A session that stayed up for the full threshold resets to 1s,
+        // and a long-lived session does too.
+        assert_eq!(push_reconnect_delay(32, PUSH_STABLE_SESSION), 1);
+        assert_eq!(
+            push_reconnect_delay(60, Duration::from_secs(3600)),
+            1
         );
     }
     #[test]
