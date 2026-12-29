@@ -29,10 +29,21 @@ fn shape_mismatch_event_and_unsafe_push_replay_once_per_account() {
     core.allow_unsafe_protocol
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let (_guard, mut notifications, _) = core.subscribe_unsafe_pushes("one").unwrap();
-    let command = SyncCommand {
-        id: 5,
-        payload: b"synthetic-private-check-marker".to_vec(),
-    };
+    // A decodable AddMsg (field 4 = type 10002, field 5 content carrying
+    // the marker): an undecodable command-5 payload is fail-closed as call
+    // signaling and never reaches the unsafe-push inbox.
+    let marker = b"synthetic-private-check-marker";
+    let mut payload = vec![
+        0x20,
+        0x92,
+        0x4e,
+        0x2a,
+        (marker.len() + 2) as u8,
+        0x0a,
+        marker.len() as u8,
+    ];
+    payload.extend_from_slice(marker);
+    let command = SyncCommand { id: 5, payload };
     let blocked = ProjectionBlocked {
         command_id: 5,
         message_type: Some(10002),
