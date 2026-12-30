@@ -739,8 +739,7 @@ async fn short_exchange_async_roundtrips_over_http_over_stream() {
             host: &'a str,
             port: u16,
             _timeout: Duration,
-        ) -> crate::transport::TransportFuture<'a, Result<Box<dyn AsyncByteStream>>>
-        {
+        ) -> crate::transport::TransportFuture<'a, Result<Box<dyn AsyncByteStream>>> {
             assert_eq!(host, "short.weixin.qq.com");
             assert_eq!(port, 80);
             let stream: Box<dyn AsyncByteStream> = Box::new(ShortLinkServerStream {
