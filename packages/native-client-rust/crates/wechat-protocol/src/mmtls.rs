@@ -296,6 +296,7 @@ impl ShortLinkCache {
         .then(|| (cached.session.clone(), *generation))
     }
     /// Remember the ticket a long-link handshake to `host` just issued.
+    #[cfg(test)]
     pub(crate) fn put_issued(&self, host: &str, session: ShortSession, clock: &dyn Clock) {
         let generation = self.allocate_generation();
         self.put_entry(
@@ -312,6 +313,7 @@ impl ShortLinkCache {
         let generation = self.allocate_generation();
         self.put_entry(generation, host, session, issued_ms, None);
     }
+    #[cfg(test)]
     fn allocate_generation(&self) -> u64 {
         match self.state.lock() {
             Ok(mut state) => {
