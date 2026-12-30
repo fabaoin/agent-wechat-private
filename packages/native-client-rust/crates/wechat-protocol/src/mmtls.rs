@@ -211,30 +211,95 @@ impl CachedShortLink {
 /// replaced.
 #[derive(Default)]
 pub(crate) struct ShortLinkCache {
-    entry: std::sync::Mutex<Option<CachedShortLink>>,
+    state: std::sync::Mutex<ShortLinkState>,
 }
+
+#[derive(Default)]
+struct ShortLinkState {
+    entry: Option<(u64, CachedShortLink)>,
+    next_generation: u64,
+    flight: Option<std::sync::Arc<ShortLinkFlight>>,
+}
+
+/// One in-flight handshake shared by every waiter on the same cache (one
+/// account). The leader publishes exactly one outcome; waiters never retry
+/// the handshake themselves after a failure.
+struct ShortLinkFlight {
+    outcome: std::sync::Mutex<Option<std::result::Result<(ShortSession, u64), String>>>,
+    done: tokio::sync::Notify,
+}
+
+impl ShortLinkFlight {
+    fn publish(&self, outcome: std::result::Result<(ShortSession, u64), String>) {
+        if let Ok(mut slot) = self.outcome.lock() {
+            if slot.is_none() {
+                *slot = Some(outcome);
+            }
+        }
+        self.done.notify_waiters();
+    }
+    async fn wait(&self) -> std::result::Result<(ShortSession, u64), String> {
+        loop {
+            let notified = self.done.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if let Ok(slot) = self.outcome.lock() {
+                if let Some(outcome) = slot.as_ref() {
+                    return outcome.clone();
+                }
+            }
+            notified.await;
+        }
+    }
+}
+
+/// Clears the in-flight slot if the leader future is cancelled before it
+/// publishes, so waiters are woken with an error instead of hanging.
+struct FlightGuard<'a> {
+    cache: &'a ShortLinkCache,
+    flight: std::sync::Arc<ShortLinkFlight>,
+    finished: bool,
+}
+impl Drop for FlightGuard<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.cache.clear_flight(&self.flight);
+            self.flight
+                .publish(Err("short-link handshake cancelled".to_string()));
+        }
+    }
+}
+
 impl ShortLinkCache {
-    /// A clone of the cached ticket for `host` while it is still reusable.
-    pub(crate) fn get_at_ms(&self, host: &str, now_ms: u64) -> Option<ShortSession> {
-        let entry = self.entry.lock().ok()?;
-        let cached = entry.as_ref()?;
+    /// A clone of the cached ticket for `host` while it is still reusable,
+    /// with the generation it was issued under.
+    pub(crate) fn get_at_ms(&self, host: &str, now_ms: u64) -> Option<(ShortSession, u64)> {
+        let state = self.state.lock().ok()?;
+        let (generation, cached) = state.entry.as_ref()?;
         cached
             .reusable(host, now_ms)
-            .then(|| cached.session.clone())
+            .then(|| (cached.session.clone(), *generation))
     }
-    /// The cached ticket for `host` while it is fresh enough for a call request.
-    pub(crate) fn get_for_call(&self, host: &str, clock: &dyn Clock) -> Option<ShortSession> {
+    /// The cached ticket for `host` while it is fresh enough for a call
+    /// request, with its generation.
+    pub(crate) fn get_for_call(
+        &self,
+        host: &str,
+        clock: &dyn Clock,
+    ) -> Option<(ShortSession, u64)> {
         let now_ms = clock.monotonic_ms();
         let now_unix_ms = clock.unix_time_ms().ok()?;
-        let entry = self.entry.lock().ok()?;
-        let cached = entry.as_ref()?;
+        let state = self.state.lock().ok()?;
+        let (generation, cached) = state.entry.as_ref()?;
         (cached.reusable(host, now_ms)
             && cached.younger_than(CALL_SHORT_LINK_MAX_REUSE, now_ms, now_unix_ms))
-        .then(|| cached.session.clone())
+        .then(|| (cached.session.clone(), *generation))
     }
     /// Remember the ticket a long-link handshake to `host` just issued.
     pub(crate) fn put_issued(&self, host: &str, session: ShortSession, clock: &dyn Clock) {
+        let generation = self.allocate_generation();
         self.put_entry(
+            generation,
             host,
             session,
             clock.monotonic_ms(),
@@ -244,32 +309,138 @@ impl ShortLinkCache {
     /// Remember a ticket whose wall-clock issue time is unknown.
     #[cfg(test)]
     pub(crate) fn put_at_ms(&self, host: &str, session: ShortSession, issued_ms: u64) {
-        self.put_entry(host, session, issued_ms, None);
+        let generation = self.allocate_generation();
+        self.put_entry(generation, host, session, issued_ms, None);
     }
+    fn allocate_generation(&self) -> u64 {
+        match self.state.lock() {
+            Ok(mut state) => {
+                state.next_generation += 1;
+                state.next_generation
+            }
+            Err(_) => 0,
+        }
+    }
+    /// Store `session` under `generation` unless a newer ticket is already
+    /// cached; returns the ticket callers should use. A late-finishing old
+    /// handshake therefore never overwrites a newer ticket.
     fn put_entry(
         &self,
+        generation: u64,
         host: &str,
         session: ShortSession,
         issued_ms: u64,
         issued_unix_ms: Option<u64>,
-    ) {
-        if let Ok(mut entry) = self.entry.lock() {
-            *entry = Some(CachedShortLink {
-                host: host.to_string(),
-                session,
-                issued_ms,
-                issued_unix_ms,
-            });
+    ) -> (ShortSession, u64) {
+        if let Ok(mut state) = self.state.lock() {
+            if let Some((current, cached)) = state.entry.as_ref() {
+                if *current > generation {
+                    return (cached.session.clone(), *current);
+                }
+            }
+            state.entry = Some((
+                generation,
+                CachedShortLink {
+                    host: host.to_string(),
+                    session: session.clone(),
+                    issued_ms,
+                    issued_unix_ms,
+                },
+            ));
+        }
+        (session, generation)
+    }
+    /// Forget the cached ticket only if it is still the generation the
+    /// failed request actually used.
+    pub(crate) fn invalidate(&self, generation: u64) {
+        if let Ok(mut state) = self.state.lock() {
+            if state
+                .entry
+                .as_ref()
+                .is_some_and(|(current, _)| *current == generation)
+            {
+                state.entry = None;
+            }
         }
     }
-    /// Forget the cached ticket so the next request performs a handshake.
-    pub(crate) fn invalidate(&self) {
-        if let Ok(mut entry) = self.entry.lock() {
-            *entry = None;
+    fn clear_flight(&self, flight: &std::sync::Arc<ShortLinkFlight>) {
+        if let Ok(mut state) = self.state.lock() {
+            if state
+                .flight
+                .as_ref()
+                .is_some_and(|current| std::sync::Arc::ptr_eq(current, flight))
+            {
+                state.flight = None;
+            }
+        }
+    }
+    /// Run `handshake` once for concurrent callers on this cache; the rest
+    /// wait for the same outcome. No lock is held across the await. On
+    /// failure or leader cancellation every waiter receives the error and
+    /// none retries on its own. The issued ticket is cached under the
+    /// flight's generation unless a newer ticket already replaced it.
+    pub(crate) async fn shared_handshake<F, Fut>(
+        &self,
+        host: &str,
+        clock: &dyn Clock,
+        handshake: F,
+    ) -> Result<(ShortSession, u64)>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<ShortSession>>,
+    {
+        enum Role {
+            Leader(std::sync::Arc<ShortLinkFlight>, u64),
+            Waiter(std::sync::Arc<ShortLinkFlight>),
+        }
+        let role = {
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| anyhow::anyhow!("short-link cache unavailable"))?;
+            match state.flight.clone() {
+                Some(flight) => Role::Waiter(flight),
+                None => {
+                    state.next_generation += 1;
+                    let generation = state.next_generation;
+                    let flight = std::sync::Arc::new(ShortLinkFlight {
+                        outcome: std::sync::Mutex::new(None),
+                        done: tokio::sync::Notify::new(),
+                    });
+                    state.flight = Some(flight.clone());
+                    Role::Leader(flight, generation)
+                }
+            }
+        };
+        match role {
+            Role::Waiter(flight) => flight
+                .wait()
+                .await
+                .map_err(|message| anyhow::anyhow!(message)),
+            Role::Leader(flight, generation) => {
+                let mut guard = FlightGuard {
+                    cache: self,
+                    flight: flight.clone(),
+                    finished: false,
+                };
+                let outcome = match handshake().await {
+                    Ok(session) => Ok(self.put_entry(
+                        generation,
+                        host,
+                        session,
+                        clock.monotonic_ms(),
+                        clock.unix_time_ms().ok(),
+                    )),
+                    Err(error) => Err(format!("{error:#}")),
+                };
+                self.clear_flight(&flight);
+                flight.publish(outcome.clone());
+                guard.finished = true;
+                outcome.map_err(|message| anyhow::anyhow!(message))
+            }
         }
     }
 }
-
 /// Sans-I/O cryptographic and framing state for an established MMTLS long-link
 /// session, driven by [`AsyncSession`].
 struct SessionCore {
@@ -1206,6 +1377,138 @@ pub(crate) mod tests {
         assert!(!fresh(at(0, 0)));
         cache.put_at_ms("long.example", session(7200), mono);
         assert!(!fresh(at(0, 0)));
+    }
+    struct TestClock;
+    impl Clock for TestClock {
+        fn monotonic_ms(&self) -> u64 {
+            10_000
+        }
+        fn unix_time_ms(&self) -> Result<u64> {
+            Ok(1_700_000_000_000)
+        }
+    }
+    fn test_session(marker: u8) -> ShortSession {
+        ShortSession {
+            access_psk: vec![marker; 32],
+            ticket: Ticket {
+                kind: 1,
+                lifetime: 7200,
+                reserved: 0,
+                nonce: vec![0; 12],
+                opaque: vec![marker],
+            },
+        }
+    }
+    #[tokio::test]
+    async fn concurrent_misses_share_one_handshake() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let cache = std::sync::Arc::new(ShortLinkCache::default());
+        let calls = std::sync::Arc::new(AtomicUsize::new(0));
+        let mut tasks = Vec::new();
+        for _ in 0..8 {
+            let cache = cache.clone();
+            let calls = calls.clone();
+            tasks.push(tokio::spawn(async move {
+                cache
+                    .shared_handshake("long.example", &TestClock, || async {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        Ok(test_session(7))
+                    })
+                    .await
+            }));
+        }
+        let mut generations = Vec::new();
+        for task in tasks {
+            let (session, generation) = task.await.unwrap().unwrap();
+            assert_eq!(session.ticket.opaque, vec![7]);
+            generations.push(generation);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(generations.iter().all(|g| *g == generations[0]));
+    }
+    #[tokio::test]
+    async fn leader_failure_wakes_waiters_without_retry_storm() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let cache = std::sync::Arc::new(ShortLinkCache::default());
+        let calls = std::sync::Arc::new(AtomicUsize::new(0));
+        let mut tasks = Vec::new();
+        for _ in 0..4 {
+            let cache = cache.clone();
+            let calls = calls.clone();
+            tasks.push(tokio::spawn(async move {
+                cache
+                    .shared_handshake("long.example", &TestClock, || async {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                        Err(anyhow::anyhow!("handshake failed"))
+                    })
+                    .await
+            }));
+        }
+        for task in tasks {
+            assert!(task.await.unwrap().is_err());
+        }
+        // One handshake total: waiters got the error, none retried.
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        // The next request may lead a fresh handshake.
+        let (session, _) = cache
+            .shared_handshake("long.example", &TestClock, || async {
+                Ok(test_session(9))
+            })
+            .await
+            .unwrap();
+        assert_eq!(session.ticket.opaque, vec![9]);
+    }
+    #[tokio::test]
+    async fn leader_cancellation_wakes_waiters() {
+        let cache = std::sync::Arc::new(ShortLinkCache::default());
+        let leader_cache = cache.clone();
+        let leader = tokio::spawn(async move {
+            leader_cache
+                .shared_handshake("long.example", &TestClock, || async {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    Ok(test_session(1))
+                })
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let waiter_cache = cache.clone();
+        let waiter = tokio::spawn(async move {
+            waiter_cache
+                .shared_handshake("long.example", &TestClock, || async {
+                    Ok(test_session(2))
+                })
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        leader.abort();
+        let outcome = tokio::time::timeout(Duration::from_secs(5), waiter)
+            .await
+            .expect("waiter must not hang after leader cancellation")
+            .unwrap();
+        assert!(outcome.is_err());
+    }
+    #[test]
+    fn stale_generation_neither_invalidates_nor_overwrites_newer_ticket() {
+        let cache = ShortLinkCache::default();
+        cache.put_issued("long.example", test_session(1), &TestClock);
+        let (_, old_generation) = cache.get_at_ms("long.example", 10_000).unwrap();
+        cache.put_issued("long.example", test_session(2), &TestClock);
+        let (current, new_generation) = cache.get_at_ms("long.example", 10_000).unwrap();
+        assert!(new_generation > old_generation);
+        assert_eq!(current.ticket.opaque, vec![2]);
+        // A late failure from the old generation keeps the newer ticket.
+        cache.invalidate(old_generation);
+        assert!(cache.get_at_ms("long.example", 10_000).is_some());
+        // A late-finishing old handshake does not overwrite it either.
+        let (used, used_generation) =
+            cache.put_entry(old_generation, "long.example", test_session(1), 10_000, None);
+        assert_eq!(used.ticket.opaque, vec![2]);
+        assert_eq!(used_generation, new_generation);
+        // Invalidating the current generation still clears it.
+        cache.invalidate(new_generation);
+        assert!(cache.get_at_ms("long.example", 10_000).is_none());
     }
     #[test]
     fn short_requests_split_large_uploads_and_authenticate_the_close_sequence() {
