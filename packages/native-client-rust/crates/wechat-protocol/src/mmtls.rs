@@ -1453,9 +1453,7 @@ pub(crate) mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         // The next request may lead a fresh handshake.
         let (session, _) = cache
-            .shared_handshake("long.example", &TestClock, || async {
-                Ok(test_session(9))
-            })
+            .shared_handshake("long.example", &TestClock, || async { Ok(test_session(9)) })
             .await
             .unwrap();
         assert_eq!(session.ticket.opaque, vec![9]);
@@ -1476,9 +1474,7 @@ pub(crate) mod tests {
         let waiter_cache = cache.clone();
         let waiter = tokio::spawn(async move {
             waiter_cache
-                .shared_handshake("long.example", &TestClock, || async {
-                    Ok(test_session(2))
-                })
+                .shared_handshake("long.example", &TestClock, || async { Ok(test_session(2)) })
                 .await
         });
         tokio::time::sleep(Duration::from_millis(30)).await;
@@ -1502,8 +1498,13 @@ pub(crate) mod tests {
         cache.invalidate(old_generation);
         assert!(cache.get_at_ms("long.example", 10_000).is_some());
         // A late-finishing old handshake does not overwrite it either.
-        let (used, used_generation) =
-            cache.put_entry(old_generation, "long.example", test_session(1), 10_000, None);
+        let (used, used_generation) = cache.put_entry(
+            old_generation,
+            "long.example",
+            test_session(1),
+            10_000,
+            None,
+        );
         assert_eq!(used.ticket.opaque, vec![2]);
         assert_eq!(used_generation, new_generation);
         // Invalidating the current generation still clears it.
