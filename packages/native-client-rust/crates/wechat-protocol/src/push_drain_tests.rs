@@ -97,15 +97,14 @@ fn noop_reply_step(record_sequence: u64) -> DrainStep {
     ))
 }
 
-fn overdue_connection(
-    steps: Vec<DrainStep>,
-    advance_ms_per_read: u64,
-) -> (
+type OverdueConnection = (
     AsyncConnection,
     Arc<DrainClock>,
     Arc<Mutex<Vec<Vec<u8>>>>,
     Arc<AtomicUsize>,
-) {
+);
+
+fn overdue_connection(steps: Vec<DrainStep>, advance_ms_per_read: u64) -> OverdueConnection {
     let clock = Arc::new(DrainClock(AtomicU64::new(20_000)));
     let writes = Arc::new(Mutex::new(Vec::new()));
     let reads_seen = Arc::new(AtomicUsize::new(0));
