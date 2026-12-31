@@ -978,6 +978,13 @@ impl AsyncSession {
         self.stream.write_all(&bytes, self.timeout).await
     }
 
+    /// Whether a partial encrypted record or decrypted long-link packet is
+    /// already buffered. This lets callers distinguish data still in flight
+    /// from a silent connection after a bounded poll.
+    pub fn has_pending_application_data(&self) -> bool {
+        !self.core.record_pending.is_empty() || !self.core.application_pending.pending.is_empty()
+    }
+
     /// Bounded async wait for the next decrypted long-link packet. Partial
     /// encrypted records and application packets survive a timeout.
     pub async fn poll_application(&mut self, timeout: Duration) -> Result<Option<Longlink>> {
