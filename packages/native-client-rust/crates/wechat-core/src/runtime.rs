@@ -47,6 +47,9 @@ mod groups;
 mod held_batches;
 #[path = "incoming_groups.rs"]
 mod incoming_groups;
+#[path = "runtime/diagnostics.rs"]
+mod diagnostics;
+pub use diagnostics::NativeDiagnosticSummary;
 #[path = "runtime/login_entry.rs"]
 mod login_entry;
 #[path = "logout.rs"]
@@ -911,35 +914,6 @@ impl Core {
         self.store.restore_received_cursor(
             account,
             &self.vault.seal(account, "received-cursor", cursor)?,
-        )
-    }
-    pub fn account_status(&self, account: &str) -> Result<Value> {
-        let record = self.store.account(account)?;
-        let saved = self.account_state(account).is_ok();
-        let auth = saved
-            && self.native_account_lease(account).is_ok()
-            && self
-                .store
-                .runtime(account, "validated-generation")?
-                .as_deref()
-                == Some(self.ownership_generation.as_bytes());
-        let desired = self.store.runtime(account, "desired")?.unwrap_or_default();
-        let auto_connect = self.store.runtime(account, "auto-connect")?.as_deref() != Some(b"0");
-        let incoming = if auth && desired == b"connected" {
-            if self.push_connected(account) {
-                if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
-                    "simulator_push"
-                } else {
-                    "native_push"
-                }
-            } else {
-                "heartbeat_polling"
-            }
-        } else {
-            "disconnected"
-        };
-        Ok(
-            json!({"id":record.id,"ownUsername":self.profile_username(account)?,"storageMode":record.storage_mode,"schemaCompatibility":record.schema_compatibility,"authenticated":auth,"connection":if auth&&desired==b"connected"{"online"}else if saved&&auto_connect&&desired==b"connected"{"reconnecting"}else{"disconnected"},"incomingTransport":incoming,"contactSyncReady":self.push_connected(account)&&(self.upstream.kind()==crate::upstream::UpstreamKind::Simulator||self.store.runtime(account,"contact-sync-ready")?.as_deref()==Some(self.ownership_generation.as_bytes())),"pendingProjectionBatches":self.store.pending_sync_count(account)?,"pendingCursorProjection":self.store.pending_cursor_projection(account)?,"pendingReadProjections":self.store.pending_reads(account)?,"pendingRecallProjections":self.store.pending_recall_projections(account)?,"pendingMessageRecalls":self.store.pending_message_recalls(account)?,"pendingSavedLoginProjection":self.store.runtime(account,"saved-login-projection-needed")?.is_some()||self.store.runtime(account,"saved-login-publication")?.is_some(),"profileRecoveryPending":self.store.runtime(account,"profile-recovery-pending")?.is_some(),"nativeRuntime":true,"alias":self.store.account_alias(account)?,"autoConnect":auto_connect}),
         )
     }
     pub fn disconnect(&self, account: &str) -> Result<()> {
