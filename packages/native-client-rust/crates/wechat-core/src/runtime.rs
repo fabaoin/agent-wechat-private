@@ -1056,10 +1056,9 @@ impl Core {
                 return Ok(existing);
             }
         }
-        let gate = self.gate(account)?;
-        if gate.try_lock().is_none() {
+        let Some((guard, admitted)) = self.gate(account)?.try_lock_at() else {
             bail!(codes::OPERATION_IN_PROGRESS);
-        }
+        };
         let active_key = format!("login-active:{account}");
         let logout_epoch = self.store.runtime(account, "logout-epoch")?;
         let mut cancels = self
@@ -1101,9 +1100,9 @@ impl Core {
         let core = self.clone();
         let worker_op = op.clone();
         tokio::spawn(async move {
-            let _guard = gate.lock().await;
+            let _guard = guard;
             let outcome = core
-                .login_worker(worker_op.clone(), request, cancel, logout_epoch)
+                .login_worker(worker_op.clone(), request, cancel, logout_epoch, admitted)
                 .await;
             if let Err(error) = outcome {
                 let _ = core.progress(&worker_op, "failed", login_failure_result(&error));
@@ -1140,12 +1139,13 @@ impl Core {
         request: LoginRequest,
         cancel: Arc<AtomicBool>,
         logout_epoch: Option<Vec<u8>>,
+        start: Instant,
     ) -> Result<()> {
-        if cancel.load(Ordering::SeqCst) || self.stopping.load(Ordering::SeqCst) {
-            self.progress(&op, "cancelled", json!({}))?;
+        let stopped = cancel.load(Ordering::SeqCst) || self.stopping.load(Ordering::SeqCst);
+        if stopped || start.elapsed() > Duration::from_secs(request.timeout_seconds) {
+            self.progress(&op, if stopped { "cancelled" } else { "expired" }, json!({}))?;
             return Ok(());
         }
-        let start = Instant::now();
         let account = op.account_id.clone();
         let computer_name = self.computer_name();
         self.reset_native_account(&account);
@@ -2841,6 +2841,8 @@ impl Core {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    #[path = "login_admission_tests.rs"]
+    mod login_admission_tests;
     #[test]
     fn contact_lookup_skips_blank_names() {
         for (remark, nickname, expected) in [
