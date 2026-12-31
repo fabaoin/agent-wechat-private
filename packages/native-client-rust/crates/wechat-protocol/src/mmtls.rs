@@ -981,7 +981,7 @@ impl AsyncSession {
     /// Whether a partial encrypted record or decrypted long-link packet is
     /// already buffered. This lets callers distinguish data still in flight
     /// from a silent connection after a bounded poll.
-    pub fn has_pending_application_data(&self) -> bool {
+    pub(crate) fn has_pending_application_data(&self) -> bool {
         !self.core.record_pending.is_empty() || !self.core.application_pending.pending.is_empty()
     }
 
