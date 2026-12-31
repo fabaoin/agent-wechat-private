@@ -281,8 +281,7 @@ fn keepalive_timed_out(now_ms: u64, noop_sent_ms: Option<u64>) -> bool {
 }
 
 fn keepalive_absolute_timed_out(now_ms: u64, noop_sent_ms: Option<u64>) -> bool {
-    noop_sent_ms
-        .is_some_and(|sent| now_ms.saturating_sub(sent) >= KEEPALIVE_ABSOLUTE_TIMEOUT_MS)
+    noop_sent_ms.is_some_and(|sent| now_ms.saturating_sub(sent) >= KEEPALIVE_ABSOLUTE_TIMEOUT_MS)
 }
 
 fn should_send_keepalive(now_ms: u64, last_keepalive_ms: u64, noop_sent_ms: Option<u64>) -> bool {

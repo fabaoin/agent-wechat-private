@@ -41,7 +41,9 @@ impl AsyncByteStream for DrainStream {
         _timeout: Duration,
     ) -> TransportFuture<'a, Result<ReadOutcome>> {
         self.reads_seen.fetch_add(1, Ordering::AcqRel);
-        self.clock.0.fetch_add(self.advance_ms_per_read, Ordering::AcqRel);
+        self.clock
+            .0
+            .fetch_add(self.advance_ms_per_read, Ordering::AcqRel);
         let outcome = match self.reads.pop_front() {
             Some(DrainStep::Bytes(mut chunk)) => {
                 let take = chunk.len().min(buf.len());
@@ -146,7 +148,11 @@ async fn overdue_keepalive_drain_finds_reply_behind_notifications() {
         0,
     );
 
-    let notification = connection.poll(Duration::from_secs(1)).await.unwrap().unwrap();
+    let notification = connection
+        .poll(Duration::from_secs(1))
+        .await
+        .unwrap()
+        .unwrap();
 
     assert_eq!(
         notification,
@@ -171,19 +177,30 @@ async fn overdue_keepalive_drain_defers_at_frame_limit_without_losing_reply() {
         })
         .collect::<Vec<_>>();
     steps.push(noop_reply_step(70));
-    let (mut connection, clock, _, reads_seen) = overdue_connection(steps, 0);
+    let (mut connection, clock, writes, reads_seen) = overdue_connection(steps, 0);
     // Normal backlog inside the 60-second absolute deadline still drains
     // across calls and finds the reply.
     clock.0.store(59_000, Ordering::Release);
 
-    let first = connection.poll(Duration::from_secs(1)).await.unwrap().unwrap();
+    let first = connection
+        .poll(Duration::from_secs(1))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(first.selector, 6);
     assert_eq!(connection.inbox.noop_sent_ms, Some(1_000));
     assert_eq!(reads_seen.load(Ordering::Acquire), 64);
 
-    let second = connection.poll(Duration::from_secs(1)).await.unwrap().unwrap();
+    let second = connection
+        .poll(Duration::from_secs(1))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(second.selector, 2);
-    assert!(connection.inbox.noop_sent_ms.is_none());
+    // The old NOOP reply was found and cleared; because the 30-second send
+    // interval had also elapsed, keepalive immediately sent a fresh NOOP.
+    assert_eq!(connection.inbox.noop_sent_ms, Some(59_000));
+    assert_eq!(writes.lock().unwrap().len(), 1);
     assert_eq!(reads_seen.load(Ordering::Acquire), 66);
 }
 
@@ -195,7 +212,11 @@ async fn overdue_keepalive_drain_is_time_bounded_under_continuous_frames() {
     let (mut connection, clock, _, reads_seen) = overdue_connection(steps, 60);
 
     for expected_reads in [2, 4] {
-        let notification = connection.poll(Duration::from_secs(1)).await.unwrap().unwrap();
+        let notification = connection
+            .poll(Duration::from_secs(1))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(notification.selector, 2);
         assert_eq!(connection.inbox.noop_sent_ms, Some(1_000));
         assert_eq!(reads_seen.load(Ordering::Acquire), expected_reads);
@@ -218,10 +239,18 @@ async fn overdue_keepalive_drain_waits_for_a_partial_reply() {
         0,
     );
 
-    assert!(connection.poll(Duration::from_secs(1)).await.unwrap().is_none());
+    assert!(connection
+        .poll(Duration::from_secs(1))
+        .await
+        .unwrap()
+        .is_none());
     assert_eq!(connection.inbox.noop_sent_ms, Some(1_000));
 
-    assert!(connection.poll(Duration::from_secs(1)).await.unwrap().is_none());
+    assert!(connection
+        .poll(Duration::from_secs(1))
+        .await
+        .unwrap()
+        .is_none());
     assert!(connection.inbox.noop_sent_ms.is_none());
 }
 
@@ -238,7 +267,11 @@ async fn stalled_partial_keepalive_reply_times_out_at_absolute_deadline() {
         0,
     );
 
-    assert!(connection.poll(Duration::from_secs(1)).await.unwrap().is_none());
+    assert!(connection
+        .poll(Duration::from_secs(1))
+        .await
+        .unwrap()
+        .is_none());
     assert_eq!(connection.inbox.noop_sent_ms, Some(1_000));
     let reads_before_deadline = reads_seen.load(Ordering::Acquire);
 
@@ -258,7 +291,11 @@ async fn continuous_notifications_without_noop_reply_time_out_at_absolute_deadli
     let (mut connection, clock, _, reads_seen) = overdue_connection(steps, 10_000);
 
     for _ in 0..4 {
-        let notification = connection.poll(Duration::from_secs(1)).await.unwrap().unwrap();
+        let notification = connection
+            .poll(Duration::from_secs(1))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(notification.selector, 2);
         assert_eq!(connection.inbox.noop_sent_ms, Some(1_000));
     }
@@ -360,7 +397,10 @@ async fn overdue_keepalive_drain_runs_for_rpc_and_send_one_way() {
         ],
         0,
     );
-    let heartbeat = rpc_connection.heartbeat_guarded(&mut state, &[], || Ok(())).await.unwrap();
+    let heartbeat = rpc_connection
+        .heartbeat_guarded(&mut state, &[], || Ok(()))
+        .await
+        .unwrap();
     assert_eq!(heartbeat.next_interval, 60);
     assert!(rpc_connection.inbox.noop_sent_ms.is_none());
     assert_eq!(rpc_connection.inbox.pending.len(), 1);
@@ -368,7 +408,10 @@ async fn overdue_keepalive_drain_runs_for_rpc_and_send_one_way() {
 
     let (mut send_connection, _, send_writes, _) =
         overdue_connection(vec![notification_step(4, 5), noop_reply_step(6)], 0);
-    let sequence = send_connection.send_one_way_guarded(123, &[1], || Ok(())).await.unwrap();
+    let sequence = send_connection
+        .send_one_way_guarded(123, &[1], || Ok(()))
+        .await
+        .unwrap();
     assert_eq!(sequence, 1);
     assert!(send_connection.inbox.noop_sent_ms.is_none());
     assert_eq!(send_connection.inbox.pending.len(), 1);
