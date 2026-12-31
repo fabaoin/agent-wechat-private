@@ -41,14 +41,14 @@ pub(crate) mod forwards;
 pub use forwards::{
     MessageForwardItemOutcome, MessageForwardMode, MessageForwardRequest, MessageForwardResult,
 };
+#[path = "runtime/diagnostics.rs"]
+mod diagnostics;
 #[path = "groups.rs"]
 mod groups;
 #[path = "held_batches.rs"]
 mod held_batches;
 #[path = "incoming_groups.rs"]
 mod incoming_groups;
-#[path = "runtime/diagnostics.rs"]
-mod diagnostics;
 pub use diagnostics::NativeDiagnosticSummary;
 #[path = "runtime/login_entry.rs"]
 mod login_entry;

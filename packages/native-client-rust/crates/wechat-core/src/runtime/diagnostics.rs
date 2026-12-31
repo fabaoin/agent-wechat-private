@@ -10,31 +10,46 @@ pub struct NativeDiagnosticSummary {
     /// Stable pseudonymous account alias (`acct_` plus 16 hex digits),
     /// keyed by a per-account secret that never leaves the daemon.
     pub account_alias: String,
+    /// True when the account has a validated saved login.
     pub authenticated: bool,
     /// `online`, `reconnecting`, or `disconnected`.
     pub connection_state: String,
     /// Authentication method of the newest connection event, when recorded.
     pub last_auth_method: Option<String>,
+    /// Time of that authentication event, when recorded.
     pub last_auth_at: Option<String>,
     /// Source of the newest recorded rejection, when recorded.
     pub last_rejection_source: Option<String>,
+    /// Service code of the newest recorded rejection, when recorded.
     pub last_rejection_code: Option<i64>,
+    /// Time of the newest recorded rejection, when recorded.
     pub last_rejection_at: Option<String>,
     /// Outcome of the newest recorded renewal, when recorded.
     pub renewal_outcome: Option<String>,
+    /// Time of the newest recorded renewal, when recorded.
     pub renewal_at: Option<String>,
+    /// True when the newest connection event says sign-in is required.
     pub auth_required: bool,
+    /// Retained ClientCheck observations that matched the recorded shape.
     pub client_check_exact_count: i64,
+    /// Retained ClientCheck observations skipped for a shape mismatch.
     pub client_check_mismatch_count: i64,
+    /// Time of the newest retained ClientCheck observation, when any.
     pub client_check_last_at: Option<String>,
+    /// Sync batches waiting to be projected.
     pub pending_sync_batches: usize,
+    /// Sync batches currently blocked from projection.
     pub blocked_sync_batches: usize,
+    /// True when a sync cursor still waits for its projection.
     pub cursor_projection_pending: bool,
     /// Oldest retained event sequence; above 1 means older evidence was
     /// trimmed. Null when the log is empty.
     pub evidence_earliest_sequence: Option<i64>,
+    /// Newest retained event sequence, or null when the log is empty.
     pub evidence_latest_sequence: Option<i64>,
+    /// Time of the oldest retained event, or null when the log is empty.
     pub evidence_earliest_at: Option<String>,
+    /// True when older events were trimmed from the retained log.
     pub evidence_trimmed: bool,
 }
 
@@ -77,9 +92,48 @@ impl Core {
         } else {
             "disconnected"
         };
-        Ok(
-            json!({"id":record.id,"ownUsername":self.profile_username(account)?,"storageMode":record.storage_mode,"schemaCompatibility":record.schema_compatibility,"authenticated":auth,"connection":if auth&&desired==b"connected"{"online"}else if saved&&auto_connect&&desired==b"connected"{"reconnecting"}else{"disconnected"},"incomingTransport":incoming,"contactSyncReady":self.push_connected(account)&&(self.upstream.kind()==crate::upstream::UpstreamKind::Simulator||self.store.runtime(account,"contact-sync-ready")?.as_deref()==Some(self.ownership_generation.as_bytes())),"pendingProjectionBatches":self.store.pending_sync_count(account)?,"pendingCursorProjection":self.store.pending_cursor_projection(account)?,"pendingReadProjections":self.store.pending_reads(account)?,"pendingRecallProjections":self.store.pending_recall_projections(account)?,"pendingMessageRecalls":self.store.pending_message_recalls(account)?,"pendingSavedLoginProjection":self.store.runtime(account,"saved-login-projection-needed")?.is_some()||self.store.runtime(account,"saved-login-publication")?.is_some(),"profileRecoveryPending":self.store.runtime(account,"profile-recovery-pending")?.is_some(),"nativeRuntime":true,"alias":self.store.account_alias(account)?,"autoConnect":auto_connect}),
-        )
+        Ok(json!({
+            "id": record.id,
+            "ownUsername": self.profile_username(account)?,
+            "storageMode": record.storage_mode,
+            "schemaCompatibility": record.schema_compatibility,
+            "authenticated": auth,
+            "connection": if auth && desired == b"connected" {
+                "online"
+            } else if saved && auto_connect && desired == b"connected" {
+                "reconnecting"
+            } else {
+                "disconnected"
+            },
+            "incomingTransport": incoming,
+            "contactSyncReady": self.push_connected(account)
+                && (self.upstream.kind() == crate::upstream::UpstreamKind::Simulator
+                    || self
+                        .store
+                        .runtime(account, "contact-sync-ready")?
+                        .as_deref()
+                        == Some(self.ownership_generation.as_bytes())),
+            "pendingProjectionBatches": self.store.pending_sync_count(account)?,
+            "pendingCursorProjection": self.store.pending_cursor_projection(account)?,
+            "pendingReadProjections": self.store.pending_reads(account)?,
+            "pendingRecallProjections": self.store.pending_recall_projections(account)?,
+            "pendingMessageRecalls": self.store.pending_message_recalls(account)?,
+            "pendingSavedLoginProjection": self
+                .store
+                .runtime(account, "saved-login-projection-needed")?
+                .is_some()
+                || self
+                    .store
+                    .runtime(account, "saved-login-publication")?
+                    .is_some(),
+            "profileRecoveryPending": self
+                .store
+                .runtime(account, "profile-recovery-pending")?
+                .is_some(),
+            "nativeRuntime": true,
+            "alias": self.store.account_alias(account)?,
+            "autoConnect": auto_connect,
+        }))
     }
 
     /// Pseudonymous alias for `account`, stable across restarts. The key is
@@ -149,8 +203,7 @@ impl Core {
             if summary.last_rejection_code.is_none() {
                 if let Some(code) = data["serviceCode"].as_i64() {
                     summary.last_rejection_code = Some(code);
-                    summary.last_rejection_source =
-                        data["source"].as_str().map(str::to_owned);
+                    summary.last_rejection_source = data["source"].as_str().map(str::to_owned);
                     summary.last_rejection_at = Some(created_at.clone());
                 }
             }

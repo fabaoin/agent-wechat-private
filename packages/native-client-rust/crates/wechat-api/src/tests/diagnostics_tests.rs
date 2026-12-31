@@ -1,5 +1,5 @@
-use super::{call, setup, OWNER};
 use super::super::*;
+use super::{call, setup, OWNER};
 use wechat_store::{Diagnostic, EventKind};
 
 fn client_check(classification: &str) -> Diagnostic {

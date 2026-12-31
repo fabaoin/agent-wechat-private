@@ -85,12 +85,7 @@ impl Store {
     /// Writes `value` under `key` only when the key is absent, then returns
     /// the stored value. Concurrent first writers all read back the one
     /// value that won the insert.
-    pub fn put_runtime_if_absent(
-        &self,
-        account: &str,
-        key: &str,
-        value: &[u8],
-    ) -> Result<Vec<u8>> {
+    pub fn put_runtime_if_absent(&self, account: &str, key: &str, value: &[u8]) -> Result<Vec<u8>> {
         anyhow::ensure!(
             key.len() <= crate::MAX_RUNTIME_KEY,
             codes::RUNTIME_KEY_TOO_LONG
@@ -100,9 +95,11 @@ impl Store {
                 "INSERT OR IGNORE INTO runtime VALUES(?1,?2)",
                 params![key, value],
             )?;
-            Ok(db.query_row("SELECT value FROM runtime WHERE key=?1", [key], |row| {
-                row.get(0)
-            })?)
+            Ok(
+                db.query_row("SELECT value FROM runtime WHERE key=?1", [key], |row| {
+                    row.get(0)
+                })?,
+            )
         })
     }
 }

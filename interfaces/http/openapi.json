@@ -10068,6 +10068,162 @@
         ],
         "type": "object"
       },
+      "NativeDiagnosticSummary": {
+        "additionalProperties": false,
+        "description": "Whitelisted, redacted diagnostic summary for one account. It never\ncarries the account id, `ownUsername`, event payloads, error text, or\ncredential material; missing evidence is `null`, not a guessed value.",
+        "properties": {
+          "accountAlias": {
+            "description": "Stable pseudonymous account alias (`acct_` plus 16 hex digits),\nkeyed by a per-account secret that never leaves the daemon.",
+            "type": "string"
+          },
+          "authRequired": {
+            "description": "True when the newest connection event says sign-in is required.",
+            "type": "boolean"
+          },
+          "authenticated": {
+            "description": "True when the account has a validated saved login.",
+            "type": "boolean"
+          },
+          "blockedSyncBatches": {
+            "description": "Sync batches currently blocked from projection.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "clientCheckExactCount": {
+            "description": "Retained ClientCheck observations that matched the recorded shape.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "clientCheckLastAt": {
+            "description": "Time of the newest retained ClientCheck observation, when any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clientCheckMismatchCount": {
+            "description": "Retained ClientCheck observations skipped for a shape mismatch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "connectionState": {
+            "description": "`online`, `reconnecting`, or `disconnected`.",
+            "type": "string"
+          },
+          "cursorProjectionPending": {
+            "description": "True when a sync cursor still waits for its projection.",
+            "type": "boolean"
+          },
+          "evidenceEarliestAt": {
+            "description": "Time of the oldest retained event, or null when the log is empty.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidenceEarliestSequence": {
+            "description": "Oldest retained event sequence; above 1 means older evidence was\ntrimmed. Null when the log is empty.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "evidenceLatestSequence": {
+            "description": "Newest retained event sequence, or null when the log is empty.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "evidenceTrimmed": {
+            "description": "True when older events were trimmed from the retained log.",
+            "type": "boolean"
+          },
+          "lastAuthAt": {
+            "description": "Time of that authentication event, when recorded.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastAuthMethod": {
+            "description": "Authentication method of the newest connection event, when recorded.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastRejectionAt": {
+            "description": "Time of the newest recorded rejection, when recorded.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastRejectionCode": {
+            "description": "Service code of the newest recorded rejection, when recorded.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lastRejectionSource": {
+            "description": "Source of the newest recorded rejection, when recorded.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pendingSyncBatches": {
+            "description": "Sync batches waiting to be projected.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "renewalAt": {
+            "description": "Time of the newest recorded renewal, when recorded.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "renewalOutcome": {
+            "description": "Outcome of the newest recorded renewal, when recorded.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "accountAlias",
+          "authenticated",
+          "connectionState",
+          "lastAuthMethod",
+          "lastAuthAt",
+          "lastRejectionSource",
+          "lastRejectionCode",
+          "lastRejectionAt",
+          "renewalOutcome",
+          "renewalAt",
+          "authRequired",
+          "clientCheckExactCount",
+          "clientCheckMismatchCount",
+          "clientCheckLastAt",
+          "pendingSyncBatches",
+          "blockedSyncBatches",
+          "cursorProjectionPending",
+          "evidenceEarliestSequence",
+          "evidenceLatestSequence",
+          "evidenceEarliestAt",
+          "evidenceTrimmed"
+        ],
+        "type": "object"
+      },
       "NativeEvent": {
         "description": "An entry in the account's event log, which keeps only about the most recent 10,000 events.",
         "properties": {
@@ -20051,6 +20207,56 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/MediaJob"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/diagnostics": {
+      "get": {
+        "operationId": "diagnostics",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeDiagnosticSummary"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read the redacted diagnostic summary for this account.",
+        "tags": [
+          "accounts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeDiagnosticSummary"
           }
         ]
       }

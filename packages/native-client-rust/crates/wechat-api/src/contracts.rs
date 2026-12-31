@@ -1064,6 +1064,7 @@ pub fn typescript() -> String {
         NativeEvent::decl(),
         NativeIdentity::decl(),
         NativeStatus::decl(),
+        wechat_core::NativeDiagnosticSummary::decl(),
         wechat_store::AccountSettings::decl(),
         wechat_store::StorageUsage::decl(),
         wechat_store::TokenScope::decl(),
