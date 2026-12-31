@@ -129,7 +129,10 @@ async fn cancelling_releases_the_slot_for_a_new_login() {
     let cancelled = core.cancel_operation("one", &op.id).unwrap();
     assert_eq!(cancelled.state, "cancelled");
     wait_gate_free(&core, "one").await;
-    assert_eq!(core.store.operation("one", &op.id).unwrap().state, "cancelled");
+    assert_eq!(
+        core.store.operation("one", &op.id).unwrap().state,
+        "cancelled"
+    );
     assert_eq!(upstream.qr_logins.load(Ordering::SeqCst), 0);
     let next = core.login("one", qr_request()).await.unwrap();
     assert_ne!(next.id, op.id);
@@ -164,7 +167,10 @@ async fn worker_entry_expires_before_any_network_call() {
     )
     .await
     .unwrap();
-    assert_eq!(core.store.operation("one", &op.id).unwrap().state, "expired");
+    assert_eq!(
+        core.store.operation("one", &op.id).unwrap().state,
+        "expired"
+    );
     assert_eq!(upstream.qr_logins.load(Ordering::SeqCst), 0);
 }
 

@@ -47,6 +47,8 @@ mod groups;
 mod held_batches;
 #[path = "incoming_groups.rs"]
 mod incoming_groups;
+#[path = "runtime/login_entry.rs"]
+mod login_entry;
 #[path = "logout.rs"]
 mod logout;
 #[path = "message_reminders.rs"]
@@ -1141,9 +1143,7 @@ impl Core {
         logout_epoch: Option<Vec<u8>>,
         start: Instant,
     ) -> Result<()> {
-        let stopped = cancel.load(Ordering::SeqCst) || self.stopping.load(Ordering::SeqCst);
-        if stopped || start.elapsed() > Duration::from_secs(request.timeout_seconds) {
-            self.progress(&op, if stopped { "cancelled" } else { "expired" }, json!({}))?;
+        if self.login_entry_terminal(&op, &cancel, start, request.timeout_seconds)? {
             return Ok(());
         }
         let account = op.account_id.clone();
