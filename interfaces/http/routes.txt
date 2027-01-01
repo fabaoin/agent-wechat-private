@@ -1561,7 +1561,7 @@ response NativeDiagnosticSummary | object | Whitelisted, redacted diagnostic sum
 response NativeDiagnosticSummary.accountAlias | string, required | Stable pseudonymous account alias (`acct_` plus 16 hex digits), keyed by a per-account secret that never leaves the daemon.
 response NativeDiagnosticSummary.authRequired | boolean, required | True when the newest connection event says sign-in is required.
 response NativeDiagnosticSummary.authenticated | boolean, required | True when the account has a validated saved login.
-response NativeDiagnosticSummary.blockedSyncBatches | integer, required, min 0, format uint64 | Sync batches currently blocked from projection.
+response NativeDiagnosticSummary.blockedSyncBatches | integer, required, min 0, format uint | Sync batches currently blocked from projection.
 response NativeDiagnosticSummary.clientCheckExactCount | integer, required, format int64 | Retained ClientCheck observations that matched the recorded shape.
 response NativeDiagnosticSummary.clientCheckLastAt | string, required, nullable | Time of the newest retained ClientCheck observation, when any.
 response NativeDiagnosticSummary.clientCheckMismatchCount | integer, required, format int64 | Retained ClientCheck observations skipped for a shape mismatch.
@@ -1576,7 +1576,7 @@ response NativeDiagnosticSummary.lastAuthMethod | string, required, nullable | A
 response NativeDiagnosticSummary.lastRejectionAt | string, required, nullable | Time of the newest recorded rejection, when recorded.
 response NativeDiagnosticSummary.lastRejectionCode | integer, required, nullable, format int64 | Service code of the newest recorded rejection, when recorded.
 response NativeDiagnosticSummary.lastRejectionSource | string, required, nullable | Source of the newest recorded rejection, when recorded.
-response NativeDiagnosticSummary.pendingSyncBatches | integer, required, min 0, format uint64 | Sync batches waiting to be projected.
+response NativeDiagnosticSummary.pendingSyncBatches | integer, required, min 0, format uint | Sync batches waiting to be projected.
 response NativeDiagnosticSummary.renewalAt | string, required, nullable | Time of the newest recorded renewal, when recorded.
 response NativeDiagnosticSummary.renewalOutcome | string, required, nullable | Outcome of the newest recorded renewal, when recorded.
 response NativeEvent | object | An entry in the account's event log, which keeps only about the most recent 10,000 events.

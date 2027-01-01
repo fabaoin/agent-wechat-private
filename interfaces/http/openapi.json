@@ -10086,7 +10086,7 @@
           },
           "blockedSyncBatches": {
             "description": "Sync batches currently blocked from projection.",
-            "format": "uint64",
+            "format": "uint",
             "minimum": 0,
             "type": "integer"
           },
@@ -10180,7 +10180,7 @@
           },
           "pendingSyncBatches": {
             "description": "Sync batches waiting to be projected.",
-            "format": "uint64",
+            "format": "uint",
             "minimum": 0,
             "type": "integer"
           },
