@@ -168,6 +168,7 @@ payloads! {
     "CallTicketRequest" => wechat_core::call_types::CallTicketRequest,
     "CallTicketResponse" => wechat_core::call_types::CallTicketResponse,
     "NativeStatus" => crate::contracts::NativeStatus,
+    "NativeDiagnosticSummary" => wechat_core::NativeDiagnosticSummary,
     "NativeAccountRemovalRequest" => crate::contracts::NativeAccountRemovalRequest,
     "NativeAccountRemoval" => crate::contracts::NativeAccountRemoval,
     "NativeUploadRelease" => crate::contracts::NativeUploadRelease,

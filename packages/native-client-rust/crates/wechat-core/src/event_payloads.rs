@@ -8,7 +8,7 @@ use crate::FavoritesReport;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use wechat_protocol::favorites::FavoriteSyncScene;
-use wechat_store::{EventKind, EventPayload, ProfileProjection};
+use wechat_store::{Diagnostic, EventKind, EventPayload, ProfileProjection};
 
 /// Whether a message was received or sent by this account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -574,4 +574,28 @@ pub(crate) fn read_effect(
         unread_count_before: projection.unread_count_before,
         whole_thread: projection.whole_thread,
     }
+}
+
+/// The diagnostic event for one observed ClientCheckGetExtInfo control.
+/// `classification` distinguishes the exact recorded shape
+/// (`client_check_without_handler`) from a shape mismatch that was skipped
+/// (`client_check_shape_mismatch_skipped`); neither form records the
+/// control's field values or raw payload. The event's own `created_at` is
+/// when the event was written, not when the batch was received.
+pub(crate) fn client_check_event(
+    classification: &'static str,
+    exact_match: bool,
+    origin: &str,
+    receipt: &str,
+) -> Diagnostic {
+    Diagnostic::new(
+        EventKind::SyncClientCheck,
+        serde_json::json!({
+            "classification": classification,
+            "exactMatch": exact_match,
+            "origin": origin,
+            "receipt": receipt,
+            "systemKind": "ClientCheckGetExtInfo",
+        }),
+    )
 }

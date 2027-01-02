@@ -765,10 +765,10 @@ impl NativeClient {
         transport: &crate::transport::ProtocolTransport,
         short_link: &crate::mmtls::ShortLinkCache,
         host: &str,
-    ) -> Result<crate::mmtls::ShortSession> {
+    ) -> Result<(crate::mmtls::ShortSession, u64)> {
         let now_ms = transport.clock.monotonic_ms();
-        if let Some(short) = short_link.get_at_ms(host, now_ms) {
-            return Ok(short);
+        if let Some(hit) = short_link.get_at_ms(host, now_ms) {
+            return Ok(hit);
         }
         Self::async_new_short_session(options, transport, short_link, host).await
     }
@@ -780,10 +780,13 @@ impl NativeClient {
         transport: &crate::transport::ProtocolTransport,
         short_link: &crate::mmtls::ShortLinkCache,
         host: &str,
-    ) -> Result<crate::mmtls::ShortSession> {
-        if let Some(short) = short_link.get_for_call(host, &*transport.clock) {
-            return Ok(short);
+    ) -> Result<(crate::mmtls::ShortSession, u64)> {
+        if let Some(hit) = short_link.get_for_call(host, &*transport.clock) {
+            return Ok(hit);
         }
+        // May share an in-flight handshake with the ordinary path; the
+        // ticket it yields was just issued, so it meets the call freshness
+        // rule the cache check above enforces for reused tickets.
         Self::async_new_short_session(options, transport, short_link, host).await
     }
 
@@ -792,19 +795,22 @@ impl NativeClient {
         transport: &crate::transport::ProtocolTransport,
         short_link: &crate::mmtls::ShortLinkCache,
         host: &str,
-    ) -> Result<crate::mmtls::ShortSession> {
-        let session = crate::mmtls::AsyncSession::connect(
-            host,
-            options.timeout,
-            options.receive_budget,
-            &*transport.streams,
-            transport.clock.clone(),
-        )
-        .await?;
-        let short = session.short.clone();
-        let _ = session.close().await;
-        short_link.put_issued(host, short.clone(), &*transport.clock);
-        Ok(short)
+    ) -> Result<(crate::mmtls::ShortSession, u64)> {
+        short_link
+            .shared_handshake(host, &*transport.clock, || async {
+                let session = crate::mmtls::AsyncSession::connect(
+                    host,
+                    options.timeout,
+                    options.receive_budget,
+                    &*transport.streams,
+                    transport.clock.clone(),
+                )
+                .await?;
+                let short = session.short.clone();
+                let _ = session.close().await;
+                Ok(short)
+            })
+            .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -870,9 +876,10 @@ impl NativeClient {
                 error
             }
         };
-        let short = Self::async_short_session(options, transport, short_link, &state.long_host)
-            .await
-            .map_err(|error| wrap_pre_submit(error, *prior_admission))?;
+        let (short, short_generation) =
+            Self::async_short_session(options, transport, short_link, &state.long_host)
+                .await
+                .map_err(|error| wrap_pre_submit(error, *prior_admission))?;
         let packet = crate::business::AuthenticatedPacket::prepare(state, cgi, request)
             .map_err(|error| wrap_pre_submit(error, *prior_admission))?;
         let check = (|| {
@@ -917,7 +924,7 @@ impl NativeClient {
         .inspect_err(|_| {
             // Never retried here: the request may have reached the server.
             // The next request performs a new handshake instead.
-            short_link.invalidate();
+            short_link.invalidate(short_generation);
         })?;
         let (plain, cookie) = packet.decode_verified_transport_reply(&reply)?;
         let cookie_updated = !cookie.is_empty() && cookie != state.cookie;

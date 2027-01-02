@@ -1557,6 +1557,28 @@ response NativeContactSearch.request.state | string, required | `contact`, `requ
 response NativeContactSearch.request.updatedAt | integer, required, format int64 | Current row time in Unix seconds.
 response NativeContactSearch.request.version | string, required | Exact version for accept/delete preconditions.
 response NativeContactSearch.source | string, required | `wecom` for a WeCom (`@openim`) person, `wechat` for anyone else.
+response NativeDiagnosticSummary | object | Whitelisted, redacted diagnostic summary for one account. It never carries the account id, `ownUsername`, event payloads, error text, or credential material; missing evidence is `null`, not a guessed value.
+response NativeDiagnosticSummary.accountAlias | string, required | Stable pseudonymous account alias (`acct_` plus 16 hex digits), keyed by a per-account secret that never leaves the daemon.
+response NativeDiagnosticSummary.authRequired | boolean, required | True when the newest connection event says sign-in is required.
+response NativeDiagnosticSummary.authenticated | boolean, required | True when the account has a validated saved login.
+response NativeDiagnosticSummary.blockedSyncBatches | integer, required, min 0, format uint | Sync batches currently blocked from projection.
+response NativeDiagnosticSummary.clientCheckExactCount | integer, required, format int64 | Retained ClientCheck observations that matched the recorded shape.
+response NativeDiagnosticSummary.clientCheckLastAt | string, required, nullable | Time of the newest retained ClientCheck observation, when any.
+response NativeDiagnosticSummary.clientCheckMismatchCount | integer, required, format int64 | Retained ClientCheck observations skipped for a shape mismatch.
+response NativeDiagnosticSummary.connectionState | string, required | `online`, `reconnecting`, or `disconnected`.
+response NativeDiagnosticSummary.cursorProjectionPending | boolean, required | True when a sync cursor still waits for its projection.
+response NativeDiagnosticSummary.evidenceEarliestAt | string, required, nullable | Time of the oldest retained event, or null when the log is empty.
+response NativeDiagnosticSummary.evidenceEarliestSequence | integer, required, nullable, format int64 | Oldest retained event sequence; above 1 means older evidence was trimmed. Null when the log is empty.
+response NativeDiagnosticSummary.evidenceLatestSequence | integer, required, nullable, format int64 | Newest retained event sequence, or null when the log is empty.
+response NativeDiagnosticSummary.evidenceTrimmed | boolean, required | True when older events were trimmed from the retained log.
+response NativeDiagnosticSummary.lastAuthAt | string, required, nullable | Time of that authentication event, when recorded.
+response NativeDiagnosticSummary.lastAuthMethod | string, required, nullable | Authentication method of the newest connection event, when recorded.
+response NativeDiagnosticSummary.lastRejectionAt | string, required, nullable | Time of the newest recorded rejection, when recorded.
+response NativeDiagnosticSummary.lastRejectionCode | integer, required, nullable, format int64 | Service code of the newest recorded rejection, when recorded.
+response NativeDiagnosticSummary.lastRejectionSource | string, required, nullable | Source of the newest recorded rejection, when recorded.
+response NativeDiagnosticSummary.pendingSyncBatches | integer, required, min 0, format uint | Sync batches waiting to be projected.
+response NativeDiagnosticSummary.renewalAt | string, required, nullable | Time of the newest recorded renewal, when recorded.
+response NativeDiagnosticSummary.renewalOutcome | string, required, nullable | Outcome of the newest recorded renewal, when recorded.
 response NativeEvent | object | An entry in the account's event log, which keeps only about the most recent 10,000 events.
 response NativeEvent.createdAt | string, required | When the event was recorded, as an RFC 3339 time.
 response NativeEvent.cursor | string, required | Position of the event in the log, a decimal number written as a string that only increases. Pass the last one you handled as `after` to resume.
@@ -3858,6 +3880,7 @@ route GET /v1/accounts/{a}/contacts/{id} | scope read, response NativeContact, s
 route GET /v1/accounts/{a}/contacts/{id}/remark-image | scope media, response image/* | Download a contact's private remark image from WeChat, or return 404 contact_remark_image_not_set when there is none. The ETag is the contact's `remarkImageRevision`.
 route GET /v1/accounts/{a}/custom-stickers | scope media, response CustomStickerList, sdk response CustomStickerList | Read ordered Saved membership from the official profile without a network refresh.
 route GET /v1/accounts/{a}/custom-stickers/{id} | scope media, response CustomSticker, sdk response CustomSticker | Read one Saved sticker by its stable identity.
+route GET /v1/accounts/{a}/diagnostics | scope read, response NativeDiagnosticSummary, sdk response NativeDiagnosticSummary | Read the redacted diagnostic summary for this account.
 route GET /v1/accounts/{a}/downloads/{id} | scope varies, response MessageDownload, sdk response MessageDownload | Read the status, progress and resolved items of an ephemeral message download bundle. Scope: Needs read; bundles containing media attachments also need media.
 route GET /v1/accounts/{a}/downloads/{id}/content | scope varies, response application/octet-stream | Stream a ready download bundle as one raw file (single item) or a ZIP archive (multiple items). Scope: Needs read; bundles containing media attachments also need media.
 route GET /v1/accounts/{a}/events | scope read, query EventQuery, response untyped or sse NativeEvent, sdk response NativeEvent | Read events after a cursor as a JSON page. With Accept: text/event-stream it streams them instead.

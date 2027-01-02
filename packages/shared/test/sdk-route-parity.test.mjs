@@ -32,6 +32,7 @@ const NOT_IN_SDK = {
     "Opt-in unsupported escape hatch; intentionally omitted from NativeWeChatClient so client-ui and OpenClaw callers cannot reach it.",
   "DELETE /v1/accounts/{a}/unsafe/projections/{id}":
     "Opt-in unsupported escape hatch; intentionally omitted from NativeWeChatClient so client-ui and OpenClaw callers cannot reach it.",
+  "GET /v1/accounts/{a}/diagnostics": "Internal diagnostic endpoint with no SDK caller yet; intentionally omitted from NativeWeChatClient.",
 };
 
 /** Prototype members that are not API calls: transport and shared helpers. */

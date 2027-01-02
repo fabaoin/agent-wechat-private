@@ -9,6 +9,7 @@ mod contact_remark_image;
 mod contact_requests;
 mod contacts;
 pub mod contracts;
+mod diagnostics;
 mod downloads;
 mod error_map;
 mod event_catalogue;
@@ -950,6 +951,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
                 .patch(actions::update_account)
                 .delete(remove_account),
         )
+        .merge(diagnostics::routes())
         .api_route("/v1/accounts/{a}/schema", get(schema))
         .api_route(
             "/v1/accounts/{a}/projection/recover",
@@ -1022,6 +1024,8 @@ pub use tokens::{generate_token, provision_token, read_token};
 mod tests {
     use super::*;
     use axum::{body::Body, http::Request};
+    #[path = "diagnostics_tests.rs"]
+    mod diagnostics_tests;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
     #[tokio::test]

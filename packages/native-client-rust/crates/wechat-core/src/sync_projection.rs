@@ -13,6 +13,11 @@ mod accepted_media_rows;
 #[path = "sync_commands.rs"]
 mod commands;
 pub(crate) use commands::WaitingMessageSecurity;
+#[path = "sync_client_check.rs"]
+mod sync_client_check;
+#[cfg(test)]
+#[path = "sync_client_check_tests.rs"]
+mod sync_client_check_tests;
 #[cfg(test)]
 #[path = "sync_redelivery_tests.rs"]
 mod sync_redelivery_tests;
@@ -525,7 +530,7 @@ impl Core {
         account: &str,
         command: &SyncCommand,
         receipt: &str,
-        _origin: &str,
+        origin: &str,
         blocked: &ProjectionBlocked,
     ) -> Result<()> {
         self.retain_control_raw(account, command, receipt)?;
@@ -543,7 +548,11 @@ impl Core {
         self.store
             .clear_runtime(account, &format!("blocked-control:{receipt}"))?;
         self.enqueue_unsafe_sync_push(account, receipt, command, blocked)?;
-        self.store.put_runtime(account, receipt, b"1")?;
+        if blocked.system_kind == Some("ClientCheckGetExtInfo") {
+            self.record_client_check_receipt(account, origin, receipt, false)?;
+        } else {
+            self.store.put_runtime(account, receipt, b"1")?;
+        }
         Ok(())
     }
     /// Acknowledge a contact record without applying it and look the contact
@@ -1437,6 +1446,7 @@ pub(crate) mod encrypted_roundtrip {
                 .windows(b"packageId".len())
                 .any(|bytes| bytes == b"packageId"));
         }
+        super::sync_client_check_tests::assert_exact_client_check_event(&store);
         for peer in ["peer", "synthetic_self"] {
             let row = sessions.query_row("SELECT unread_count,is_hidden,last_timestamp,last_clear_unread_timestamp,draft FROM SessionTable WHERE username=?1", [peer], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?,row.get::<_,i64>(3)?,row.get::<_,String>(4)?))).unwrap();
             assert_eq!(row, (3, 0, 120, 50, "preserved draft".into()));
@@ -1474,8 +1484,7 @@ pub(crate) mod encrypted_roundtrip {
             )
             .unwrap();
         }
-        let events = store.events("one", 0, 100).unwrap();
-        assert!(events.is_empty());
+        super::sync_client_check_tests::assert_only_client_check_event(&store);
         let no_local = |classification: &'static str| {
             core.sync_counts()
                 .get(&crate::SyncWork::ControlObserved {

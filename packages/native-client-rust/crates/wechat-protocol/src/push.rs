@@ -14,6 +14,9 @@ const NOOP: u32 = 6;
 const NOOP_SEQUENCE: u32 = u32::MAX;
 const KEEPALIVE_INTERVAL_MS: u64 = 30_000;
 const KEEPALIVE_TIMEOUT_MS: u64 = 15_000;
+const KEEPALIVE_ABSOLUTE_TIMEOUT_MS: u64 = 60_000;
+const KEEPALIVE_DRAIN_MAX_FRAMES: usize = 64;
+const KEEPALIVE_DRAIN_BUDGET_MS: u64 = 100;
 
 /// How `rpc` writes its request packet.
 #[derive(Clone, Copy)]
@@ -273,16 +276,32 @@ impl Inbox {
     }
 }
 
-fn should_send_keepalive(
-    now_ms: u64,
-    last_keepalive_ms: u64,
-    noop_sent_ms: Option<u64>,
-) -> Result<bool> {
-    ensure!(
-        noop_sent_ms.is_none_or(|sent| now_ms.saturating_sub(sent) < KEEPALIVE_TIMEOUT_MS),
-        "Native keepalive timed out"
-    );
-    Ok(now_ms.saturating_sub(last_keepalive_ms) >= KEEPALIVE_INTERVAL_MS && noop_sent_ms.is_none())
+fn keepalive_timed_out(now_ms: u64, noop_sent_ms: Option<u64>) -> bool {
+    noop_sent_ms.is_some_and(|sent| now_ms.saturating_sub(sent) >= KEEPALIVE_TIMEOUT_MS)
+}
+
+fn keepalive_absolute_timed_out(now_ms: u64, noop_sent_ms: Option<u64>) -> bool {
+    noop_sent_ms.is_some_and(|sent| now_ms.saturating_sub(sent) >= KEEPALIVE_ABSOLUTE_TIMEOUT_MS)
+}
+
+fn should_send_keepalive(now_ms: u64, last_keepalive_ms: u64, noop_sent_ms: Option<u64>) -> bool {
+    now_ms.saturating_sub(last_keepalive_ms) >= KEEPALIVE_INTERVAL_MS && noop_sent_ms.is_none()
+}
+
+/// Outcome of draining already-arrived frames before judging an overdue NOOP.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeepaliveDrain {
+    /// The NOOP reply was observed and cleared the outstanding keepalive.
+    Cleared,
+    /// The drain reached silence with no complete or partial frame left to
+    /// inspect, so the overdue NOOP really has no reply to account for.
+    NoReply,
+    /// The frame or time bound stopped the drain while data was still in
+    /// flight. This is not evidence that the server failed to reply: keep the
+    /// NOOP outstanding and resume draining on the next keepalive call. Each
+    /// call remains bounded even if frames keep arriving, and the absolute
+    /// keepalive deadline prevents this state from deferring forever.
+    Backlogged,
 }
 
 fn next_sequence(sequence: &mut u32) -> Result<u32> {
@@ -331,9 +350,58 @@ impl AsyncConnection {
         })
     }
 
+    async fn drain_overdue_keepalive(&mut self) -> Result<KeepaliveDrain> {
+        let deadline_ms = self
+            .clock
+            .monotonic_ms()
+            .saturating_add(KEEPALIVE_DRAIN_BUDGET_MS);
+        for _ in 0..KEEPALIVE_DRAIN_MAX_FRAMES {
+            if self.inbox.noop_sent_ms.is_none() {
+                return Ok(KeepaliveDrain::Cleared);
+            }
+            let now_ms = self.clock.monotonic_ms();
+            if now_ms >= deadline_ms {
+                return Ok(KeepaliveDrain::Backlogged);
+            }
+            let remaining = Duration::from_millis(deadline_ms - now_ms);
+            let Some(packet) = self.session.poll_application(remaining).await? else {
+                // A partial record or packet is still data in flight, not
+                // silence. Only an empty receive buffer proves this drain
+                // inspected everything that had arrived.
+                return Ok(if self.session.has_pending_application_data() {
+                    KeepaliveDrain::Backlogged
+                } else {
+                    KeepaliveDrain::NoReply
+                });
+            };
+            // Notifications keep the inbox's existing coalescing rules; the
+            // distinct notification categories bound the pending queue.
+            self.inbox.observe(&packet)?;
+        }
+        Ok(if self.inbox.noop_sent_ms.is_none() {
+            KeepaliveDrain::Cleared
+        } else {
+            // Reaching the frame bound does not prove the NOOP reply is
+            // absent; it may be queued behind the frames just consumed.
+            KeepaliveDrain::Backlogged
+        })
+    }
+
     async fn keepalive(&mut self) -> Result<()> {
         let now = self.clock.monotonic_ms();
-        if should_send_keepalive(now, self.last_keepalive_ms, self.inbox.noop_sent_ms)? {
+        if keepalive_absolute_timed_out(now, self.inbox.noop_sent_ms) {
+            anyhow::bail!("Native keepalive timed out");
+        }
+        if keepalive_timed_out(now, self.inbox.noop_sent_ms)
+            && self.drain_overdue_keepalive().await? == KeepaliveDrain::NoReply
+        {
+            anyhow::bail!("Native keepalive timed out");
+        }
+        let now = self.clock.monotonic_ms();
+        if keepalive_absolute_timed_out(now, self.inbox.noop_sent_ms) {
+            anyhow::bail!("Native keepalive timed out");
+        }
+        if should_send_keepalive(now, self.last_keepalive_ms, self.inbox.noop_sent_ms) {
             self.session
                 .send_application(NOOP, NOOP_SEQUENCE, &[])
                 .await?;
@@ -509,6 +577,10 @@ impl AsyncConnection {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "push_drain_tests.rs"]
+mod drain_tests;
 
 #[cfg(test)]
 mod tests {

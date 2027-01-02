@@ -11,6 +11,8 @@ pub use call_actions::{CallActionRecord, CallLocalEndReason, CallSessionStatus};
 mod checkpoint;
 mod contact_mutations;
 pub mod copy;
+mod diagnostics;
+pub use diagnostics::DiagnosticEvidence;
 mod event_catalogue;
 mod event_counts;
 mod event_payloads;

@@ -657,7 +657,22 @@ async fn first_uninterrupted_large_file_refusal_stays_failed_and_releases_source
     assert_eq!(upstream.upload_calls.load(Ordering::SeqCst), 1);
     assert_eq!(upstream.submit_calls.load(Ordering::SeqCst), 1);
     assert!(core.retry_media_job("one", "first-refused").is_err());
+    // The second resume asynchronously projects the settled failed job;
+    // wait for that projection so its save cannot refresh `updated_at`
+    // after the retention backdating below.
+    let resume_done = core
+        .media_projection_hooks
+        .watch_resume_projection_done("first-refused");
     assert_eq!(core.resume_media_jobs().unwrap(), 0);
+    tokio::time::timeout(TEST_WAIT, resume_done)
+        .await
+        .expect("resume projection task did not finish")
+        .unwrap();
+    let row = core.store.media_job("one", "first-refused").unwrap();
+    assert_eq!(
+        row.data["result"]["profileProjection"],
+        json!("not_applicable")
+    );
 
     // Retention releases the prepared file for `failed` (`retryable = false`)
     // jobs after the 24-hour upload grace period.

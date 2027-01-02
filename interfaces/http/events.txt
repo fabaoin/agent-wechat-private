@@ -194,6 +194,7 @@ event send.updated<NativeSendIntent>.state | string, required | `queued`, `submi
 event sticker-collections.changed | consumer, data StickerCollectionsChangedEvent | The saved stickers or the added sticker packs changed.
 event sticker-collections.changed.collectionId | string, required, values saved|packs | Which collection changed.
 event sticker-collections.changed.revision | string, required | The collection's new revision.
+event sync.client_check | diagnostic, data untyped | A ClientCheckGetExtInfo system control was observed in sync, exactly matching the recorded shape or skipped for a shape mismatch. The data never carries the control's field values.
 event thread.read-state | consumer, data ThreadReadStateEvent | Messages in a chat were marked read, here or on another device.
 event thread.read-state.completeControl | boolean | False when a sync command marked only part of the chat read. Omitted otherwise.
 event thread.read-state.messageIds | array of string | IDs of the messages marked read, when particular messages were. Omitted otherwise.

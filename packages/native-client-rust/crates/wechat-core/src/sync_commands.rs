@@ -215,7 +215,11 @@ impl Core {
                 projection: crate::ControlProjection::NoLocalEffect,
                 classification: control.classification(),
             });
-            self.store.put_runtime(account, receipt, b"1")?;
+            if control.classification() == "client_check_without_handler" {
+                self.record_client_check_receipt(account, origin, receipt, true)?;
+            } else {
+                self.store.put_runtime(account, receipt, b"1")?;
+            }
             return Ok(None);
         }
         if let Some(control) = crate::payments::parse_control(&message) {

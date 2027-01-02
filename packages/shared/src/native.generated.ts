@@ -3843,6 +3843,93 @@ state: string,
  * Capabilities and identity of the bearer token authenticating this request.
  */
 auth?: NativeAuthContext, };
+export type NativeDiagnosticSummary = {
+/**
+ * Stable pseudonymous account alias (`acct_` plus 16 hex digits),
+ * keyed by a per-account secret that never leaves the daemon.
+ */
+accountAlias: string,
+/**
+ * True when the account has a validated saved login.
+ */
+authenticated: boolean,
+/**
+ * `online`, `reconnecting`, or `disconnected`.
+ */
+connectionState: string,
+/**
+ * Authentication method of the newest connection event, when recorded.
+ */
+lastAuthMethod: string | null,
+/**
+ * Time of that authentication event, when recorded.
+ */
+lastAuthAt: string | null,
+/**
+ * Source of the newest recorded rejection, when recorded.
+ */
+lastRejectionSource: string | null,
+/**
+ * Service code of the newest recorded rejection, when recorded.
+ */
+lastRejectionCode: number | null,
+/**
+ * Time of the newest recorded rejection, when recorded.
+ */
+lastRejectionAt: string | null,
+/**
+ * Outcome of the newest recorded renewal, when recorded.
+ */
+renewalOutcome: string | null,
+/**
+ * Time of the newest recorded renewal, when recorded.
+ */
+renewalAt: string | null,
+/**
+ * True when the newest connection event says sign-in is required.
+ */
+authRequired: boolean,
+/**
+ * Retained ClientCheck observations that matched the recorded shape.
+ */
+clientCheckExactCount: number,
+/**
+ * Retained ClientCheck observations skipped for a shape mismatch.
+ */
+clientCheckMismatchCount: number,
+/**
+ * Time of the newest retained ClientCheck observation, when any.
+ */
+clientCheckLastAt: string | null,
+/**
+ * Sync batches waiting to be projected.
+ */
+pendingSyncBatches: number,
+/**
+ * Sync batches currently blocked from projection.
+ */
+blockedSyncBatches: number,
+/**
+ * True when a sync cursor still waits for its projection.
+ */
+cursorProjectionPending: boolean,
+/**
+ * Oldest retained event sequence; above 1 means older evidence was
+ * trimmed. Null when the log is empty.
+ */
+evidenceEarliestSequence: number | null,
+/**
+ * Newest retained event sequence, or null when the log is empty.
+ */
+evidenceLatestSequence: number | null,
+/**
+ * Time of the oldest retained event, or null when the log is empty.
+ */
+evidenceEarliestAt: string | null,
+/**
+ * True when older events were trimmed from the retained log.
+ */
+evidenceTrimmed: boolean, };
 export type AccountSettings = {
 /**
  * Largest advertised size in bytes that the daemon downloads automatically for this account,
@@ -7337,7 +7424,7 @@ notifySwitchStatus?: number,
  * Authorized subscribe-message templates for this account.
  */
 items: Array<OfficialAccountNoticeTemplate>, };
-export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "moment_notice.read" | "moment_feed.updated" | "moment_feed.read" | "moment.published" | "account.push" | "projection.blocked" | "group.refresh_blocked";
+export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "moment_notice.read" | "moment_feed.updated" | "moment_feed.read" | "moment.published" | "account.push" | "projection.blocked" | "sync.client_check" | "group.refresh_blocked";
 export type MessageDirection = "incoming" | "outgoing";
 export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded" | "security_checked";
 export type ContactChangeSource = "remote_sync" | "openim";
@@ -8004,4 +8091,4 @@ export type NativeKnownEvent = { [K in NativeConsumerEventKind]: NativeEventOf<K
 /** Every consumer event kind. */
 export const NATIVE_CONSUMER_EVENT_KINDS = ["message.committed", "message.updated", "message.recalled", "thread.updated", "thread.read-state", "group.updated", "contact.updated", "friend_request.updated", "contacts.labels.updated", "account.updated", "account.connection", "account.settings_updated", "operation.updated", "send.updated", "job.updated", "media.ready", "favorites.sync", "sticker-collections.changed", "metadata.changed", "moment_notice.committed", "moment_notice.removed", "moment_notice.read", "moment_feed.updated", "moment_feed.read", "moment.published"] as const;
 /** Every diagnostic event kind. */
-export const NATIVE_DIAGNOSTIC_EVENT_KINDS = ["account.push", "projection.blocked", "group.refresh_blocked"] as const;
+export const NATIVE_DIAGNOSTIC_EVENT_KINDS = ["account.push", "projection.blocked", "sync.client_check", "group.refresh_blocked"] as const;

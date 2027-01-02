@@ -9,6 +9,7 @@ use std::{
     future::Future,
     panic::Location,
     sync::{Arc, Mutex, PoisonError},
+    time::Instant,
 };
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use wechat_store::EventCounts;
@@ -57,6 +58,13 @@ impl AccountGate {
         let guard = self.mutex.clone().try_lock_owned().ok()?;
         self.counts.acquired(&self.account, Location::caller());
         Some(guard)
+    }
+
+    /// Take the lock if no one holds it, with the acquisition instant, so a
+    /// caller admitted here can run its deadline from admission.
+    #[track_caller]
+    pub(crate) fn try_lock_at(&self) -> Option<(OwnedMutexGuard<()>, Instant)> {
+        self.try_lock().map(|guard| (guard, Instant::now()))
     }
 
     async fn lock_for(&self, caller: Caller) -> OwnedMutexGuard<()> {

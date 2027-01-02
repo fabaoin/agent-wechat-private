@@ -9,6 +9,36 @@ use wechat_protocol::wire::{Heartbeat, SyncBatch};
 fn heartbeat_interval(heartbeat: &Heartbeat) -> Duration {
     Duration::from_secs((heartbeat.next_interval as u64).clamp(30, 180))
 }
+
+/// A push session must stay ready at least this long before its end resets
+/// the reconnect backoff. A session that reaches ready and drops again
+/// right away is a flapping connection, not a healthy one, so repeated
+/// short sessions keep doubling the delay instead of reconnecting every
+/// second. A session that never reaches ready never resets the delay,
+/// however long it spent connecting.
+const PUSH_STABLE_READY: Duration = Duration::from_secs(60);
+const PUSH_BACKOFF_MAX_SECS: u64 = 60;
+
+/// Reconnect delay after a push session ended, given the delay that was in
+/// effect before it started and how long the session stayed ready (`None`
+/// if it never reached ready).
+fn push_reconnect_delay(previous_secs: u64, ready_for: Option<Duration>) -> u64 {
+    if ready_for.is_some_and(|ready| ready >= PUSH_STABLE_READY) {
+        1
+    } else {
+        previous_secs.clamp(1, PUSH_BACKOFF_MAX_SECS)
+    }
+}
+
+/// How long a session had been ready at `now`, from the moment it reached
+/// ready. `None` when the session never reached ready.
+fn push_ready_duration(ready_since: Option<Instant>, now: Instant) -> Option<Duration> {
+    ready_since.map(|since| now.saturating_duration_since(since))
+}
+
+fn push_backoff_after(delay_secs: u64) -> u64 {
+    (delay_secs * 2).min(PUSH_BACKOFF_MAX_SECS)
+}
 impl Core {
     pub(super) fn push_connected(&self, account: &str) -> bool {
         self.push_health
@@ -89,11 +119,14 @@ impl Core {
             let mut backoff = 1;
             while !core.stopping.load(Ordering::SeqCst) && core.store.account(&account).is_ok() {
                 if core.push_allowed(&account).unwrap_or(false) {
-                    let result = core.push_session(&account, &ready).await;
-                    let was_ready = ready.swap(false, Ordering::AcqRel);
-                    if was_ready {
-                        backoff = 1;
-                    }
+                    let ready_since = Arc::new(std::sync::Mutex::new(None));
+                    let result = core.push_session(&account, &ready, &ready_since).await;
+                    ready.store(false, Ordering::Release);
+                    let ready_for = push_ready_duration(
+                        ready_since.lock().ok().and_then(|since| *since),
+                        Instant::now(),
+                    );
+                    backoff = push_reconnect_delay(backoff, ready_for);
                     if let Err(error) = result {
                         if core.push_allowed(&account).unwrap_or(false) {
                             let _ = core.store.append_event_once(&account,
@@ -102,7 +135,7 @@ impl Core {
                         }
                     }
                     tokio::time::sleep(Duration::from_secs(backoff)).await;
-                    backoff = (backoff * 2).min(60);
+                    backoff = push_backoff_after(backoff);
                 } else {
                     ready.store(false, Ordering::Release);
                     backoff = 1;
@@ -113,9 +146,14 @@ impl Core {
         });
         Ok(())
     }
-    async fn push_session(self: &Arc<Self>, account: &str, ready: &AtomicBool) -> Result<()> {
+    async fn push_session(
+        self: &Arc<Self>,
+        account: &str,
+        ready: &AtomicBool,
+        ready_since: &std::sync::Mutex<Option<Instant>>,
+    ) -> Result<()> {
         self.push_session_request(account, |fence| {
-            self.push_session_active(account, ready, fence)
+            self.push_session_active(account, ready, ready_since, fence)
         })
         .await
     }
@@ -123,6 +161,7 @@ impl Core {
         self: &Arc<Self>,
         account: &str,
         ready: &AtomicBool,
+        ready_since: &std::sync::Mutex<Option<Instant>>,
         fence: SessionFence,
     ) -> Result<()> {
         let guard = self.lock_account(account).await?;
@@ -175,6 +214,9 @@ impl Core {
         self.clawbot_sync_on_connect(account, &fence).await?;
         // A sign-out during the drains must not be announced as connected.
         self.check_not_signed_out(account, &fence)?;
+        if let Ok(mut since) = ready_since.lock() {
+            *since = Some(Instant::now());
+        }
         ready.store(true, Ordering::Release);
         // The push request itself returns only when the connection ends.
         self.session_accepted(account, &fence, "push");
@@ -559,6 +601,52 @@ mod tests {
                 selector: 6
             }),
             Duration::from_secs(149)
+        );
+    }
+    #[test]
+    fn short_push_sessions_keep_doubling_the_reconnect_backoff() {
+        // Sessions that reach ready and drop again within seconds must not
+        // reset the delay: consecutive short sessions sleep 1, 2, 4, 8, ...
+        let mut backoff = 1;
+        let mut delays = Vec::new();
+        for _ in 0..7 {
+            backoff = push_reconnect_delay(backoff, Some(Duration::from_secs(2)));
+            delays.push(backoff);
+            backoff = push_backoff_after(backoff);
+        }
+        assert_eq!(delays, vec![1, 2, 4, 8, 16, 32, 60]);
+        // The cap holds however long the flapping continues.
+        assert_eq!(
+            push_reconnect_delay(push_backoff_after(60), Some(Duration::ZERO)),
+            60
+        );
+    }
+    #[test]
+    fn only_a_stable_push_session_resets_the_reconnect_backoff() {
+        // Just under the stability threshold the grown delay is kept.
+        assert_eq!(
+            push_reconnect_delay(32, Some(PUSH_STABLE_READY - Duration::from_secs(1))),
+            32
+        );
+        // A session that stayed ready for the full threshold resets to 1s,
+        // and a long-lived ready session does too.
+        assert_eq!(push_reconnect_delay(32, Some(PUSH_STABLE_READY)), 1);
+        assert_eq!(push_reconnect_delay(60, Some(Duration::from_secs(3600))), 1);
+    }
+    #[test]
+    fn a_session_that_never_reaches_ready_never_resets_the_backoff() {
+        // However long it spent connecting, a session that never reached
+        // ready keeps the grown delay.
+        let started = Instant::now();
+        let ready_for = push_ready_duration(None, started + Duration::from_secs(3600));
+        assert_eq!(ready_for, None);
+        assert_eq!(push_reconnect_delay(32, ready_for), 32);
+        // The ready clock starts when ready is reached, not when the
+        // session started connecting.
+        let ready_at = started + Duration::from_secs(3600);
+        assert_eq!(
+            push_ready_duration(Some(ready_at), ready_at + Duration::from_secs(30)),
+            Some(Duration::from_secs(30))
         );
     }
     #[test]

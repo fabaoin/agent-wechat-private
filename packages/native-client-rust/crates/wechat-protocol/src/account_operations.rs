@@ -1405,7 +1405,7 @@ impl NativeClient {
                     )
                     .into());
                 }
-                let short = Self::async_call_short_session(
+                let (short, short_generation) = Self::async_call_short_session(
                     &options,
                     &transport,
                     &parts.owner.short_link,
@@ -1449,7 +1449,7 @@ impl NativeClient {
                     if error.is::<crate::calls::host_transport::CallLiveSyncInterrupted>() {
                         error
                     } else {
-                        parts.owner.short_link.invalidate();
+                        parts.owner.short_link.invalidate(short_generation);
                         CallHostRpcError::from_cause(CallHostStage::Exchange, &error).into()
                     }
                 })?;
