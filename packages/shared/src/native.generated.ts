@@ -3872,7 +3872,7 @@ lastRejectionSource: string | null,
 /**
  * Service code of the newest recorded rejection, when recorded.
  */
-lastRejectionCode: bigint | null,
+lastRejectionCode: number | null,
 /**
  * Time of the newest recorded rejection, when recorded.
  */
@@ -3892,11 +3892,11 @@ authRequired: boolean,
 /**
  * Retained ClientCheck observations that matched the recorded shape.
  */
-clientCheckExactCount: bigint,
+clientCheckExactCount: number,
 /**
  * Retained ClientCheck observations skipped for a shape mismatch.
  */
-clientCheckMismatchCount: bigint,
+clientCheckMismatchCount: number,
 /**
  * Time of the newest retained ClientCheck observation, when any.
  */
@@ -3917,11 +3917,11 @@ cursorProjectionPending: boolean,
  * Oldest retained event sequence; above 1 means older evidence was
  * trimmed. Null when the log is empty.
  */
-evidenceEarliestSequence: bigint | null,
+evidenceEarliestSequence: number | null,
 /**
  * Newest retained event sequence, or null when the log is empty.
  */
-evidenceLatestSequence: bigint | null,
+evidenceLatestSequence: number | null,
 /**
  * Time of the oldest retained event, or null when the log is empty.
  */

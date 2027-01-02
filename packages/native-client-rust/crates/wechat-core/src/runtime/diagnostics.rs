@@ -21,6 +21,7 @@ pub struct NativeDiagnosticSummary {
     /// Source of the newest recorded rejection, when recorded.
     pub last_rejection_source: Option<String>,
     /// Service code of the newest recorded rejection, when recorded.
+    #[ts(type = "number | null")]
     pub last_rejection_code: Option<i64>,
     /// Time of the newest recorded rejection, when recorded.
     pub last_rejection_at: Option<String>,
@@ -31,8 +32,10 @@ pub struct NativeDiagnosticSummary {
     /// True when the newest connection event says sign-in is required.
     pub auth_required: bool,
     /// Retained ClientCheck observations that matched the recorded shape.
+    #[ts(type = "number")]
     pub client_check_exact_count: i64,
     /// Retained ClientCheck observations skipped for a shape mismatch.
+    #[ts(type = "number")]
     pub client_check_mismatch_count: i64,
     /// Time of the newest retained ClientCheck observation, when any.
     pub client_check_last_at: Option<String>,
@@ -44,8 +47,10 @@ pub struct NativeDiagnosticSummary {
     pub cursor_projection_pending: bool,
     /// Oldest retained event sequence; above 1 means older evidence was
     /// trimmed. Null when the log is empty.
+    #[ts(type = "number | null")]
     pub evidence_earliest_sequence: Option<i64>,
     /// Newest retained event sequence, or null when the log is empty.
+    #[ts(type = "number | null")]
     pub evidence_latest_sequence: Option<i64>,
     /// Time of the oldest retained event, or null when the log is empty.
     pub evidence_earliest_at: Option<String>,

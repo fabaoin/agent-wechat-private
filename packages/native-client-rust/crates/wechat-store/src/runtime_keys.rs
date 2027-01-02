@@ -207,6 +207,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     singleton("cursor-publication", "Sealed message cursor journal while it is published."),
     singleton("desired", "Whether the account should be connected."),
     singleton("device", "Sealed device identity."),
+    singleton("diagnostics-alias-key", "Sealed key for the diagnostic summary account alias."),
     singleton("history-caught-up", "Catch-up after sign-in has finished."),
     singleton("logged-out", "The account was signed out."),
     singleton("logout-epoch", "Generation fence for sign-outs."),
